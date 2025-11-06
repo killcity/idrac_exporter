@@ -756,3 +756,22 @@ type DellSystem struct {
 	TempRollupStatus                   string `json:"TempRollupStatus"`
 	TempStatisticsRollupStatus         string `json:"TempStatisticsRollupStatus"`
 }
+
+// Dell Numeric Sensors for power data fallback
+type DellNumericSensor struct {
+	Id                        string  `json:"Id"`
+	Name                      string  `json:"Name"`
+	Description               string  `json:"Description"`
+	ElementName               string  `json:"ElementName"`
+	EnabledState              string  `json:"EnabledState"`
+	HealthState               string  `json:"HealthState"`
+	CurrentReading            float64 `json:"CurrentReading"`
+	LowerThresholdCritical    float64 `json:"LowerThresholdCritical"`
+	LowerThresholdNonCritical float64 `json:"LowerThresholdNonCritical"`
+	UpperThresholdCritical    float64 `json:"UpperThresholdCritical"`
+	UpperThresholdNonCritical float64 `json:"UpperThresholdNonCritical"`
+	SensorType                string  `json:"SensorType"`
+	UnitModifier              string  `json:"UnitModifier"`
+	BaseUnits                 string  `json:"BaseUnits"`
+	RateUnits                 string  `json:"RateUnits"`
+}

@@ -533,10 +533,18 @@ func (client *Client) RefreshPowerOld(mc *Collector, ch chan<- prometheus.Metric
 		mc.NewPowerSupplyEfficiencyPercent(ch, psu.EfficiencyPercent, id)
 	}
 
+	hasPowerControlData := false
 	for i, pc := range resp.PowerControl {
 		id := strconv.Itoa(i)
-		mc.NewPowerControlConsumedWatts(ch, pc.PowerConsumedWatts, id, pc.Name)
-		mc.NewPowerControlCapacityWatts(ch, pc.PowerCapacityWatts, id, pc.Name)
+		
+		if pc.PowerConsumedWatts > 0 {
+			hasPowerControlData = true
+			mc.NewPowerControlConsumedWatts(ch, pc.PowerConsumedWatts, id, pc.Name)
+		}
+		
+		if pc.PowerCapacityWatts > 0 {
+			mc.NewPowerControlCapacityWatts(ch, pc.PowerCapacityWatts, id, pc.Name)
+		}
 
 		if pc.PowerMetrics == nil {
 			continue
@@ -547,6 +555,11 @@ func (client *Client) RefreshPowerOld(mc *Collector, ch chan<- prometheus.Metric
 		mc.NewPowerControlMaxConsumedWatts(ch, pm.MaxConsumedWatts, id, pc.Name)
 		mc.NewPowerControlAvgConsumedWatts(ch, pm.AvgConsumedWatts, id, pc.Name)
 		mc.NewPowerControlInterval(ch, pm.IntervalInMinutes, id, pc.Name)
+	}
+
+	// Dell R630/iDRAC8 fallback: Try Dell numeric sensors if PowerControl has no data
+	if !hasPowerControlData && client.vendor == DELL {
+		client.RefreshDellPowerSensors(mc, ch)
 	}
 
 	return true
@@ -763,4 +776,60 @@ func (client *Client) RefreshDell(mc *Collector, ch chan<- prometheus.Metric) bo
 	mc.NewDellEstimatedSystemAirflowCFM(ch, &resp)
 
 	return true
+}
+
+func (client *Client) RefreshDellPowerSensors(mc *Collector, ch chan<- prometheus.Metric) bool {
+	// Try multiple Dell OEM endpoints for power sensors
+	paths := []string{
+		"/redfish/v1/Chassis/System.Embedded.1/Sensors",
+		"/redfish/v1/Systems/System.Embedded.1/Oem/Dell/DellNumericSensorCollection",
+	}
+
+	for _, basePath := range paths {
+		if !client.redfish.Exists(basePath) {
+			continue
+		}
+
+		group := GroupResponse{}
+		ok := client.redfish.Get(basePath, &group)
+		if !ok {
+			continue
+		}
+
+		foundPowerData := false
+		for _, sensorLink := range group.Members.GetLinks() {
+			sensor := DellNumericSensor{}
+			ok = client.redfish.Get(sensorLink, &sensor)
+			if !ok {
+				continue
+			}
+
+			// Look for system power consumption sensors
+			sensorName := strings.ToLower(sensor.ElementName)
+			if sensorName == "" {
+				sensorName = strings.ToLower(sensor.Name)
+			}
+
+			// Check if this is a system power consumption sensor
+			if strings.Contains(sensorName, "system") && strings.Contains(sensorName, "power") {
+				if sensor.CurrentReading > 0 {
+					foundPowerData = true
+					// Report as PowerControl metric with id "0" and appropriate name
+					mc.NewPowerControlConsumedWatts(ch, sensor.CurrentReading, "0", "System Board Pwr Consumption")
+				}
+			}
+
+			// Also check for "pwr consumption" pattern (common in Dell systems)
+			if strings.Contains(sensorName, "pwr consumption") && sensor.CurrentReading > 0 {
+				foundPowerData = true
+				mc.NewPowerControlConsumedWatts(ch, sensor.CurrentReading, "0", sensor.ElementName)
+			}
+		}
+
+		if foundPowerData {
+			return true
+		}
+	}
+
+	return false
 }
